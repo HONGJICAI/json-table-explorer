@@ -100,3 +100,7 @@ HAVING COUNT(*) > 0
 - DuckDB supports standard SQL syntax including JOINs, aggregations, window functions, and more
 - Large JSON files are processed efficiently thanks to DuckDB's columnar storage
 - The app requires COOP/COEP headers for SharedArrayBuffer support (configured in Vite)
+
+## Todo
+
+Add another DB option: AlaSQL since the DuckDB Asml takes more than 30MB.

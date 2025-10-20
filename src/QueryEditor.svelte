@@ -1,4 +1,10 @@
 <script lang="ts">
+  import { onMount, onDestroy } from 'svelte';
+  import { EditorView, keymap, lineNumbers } from '@codemirror/view';
+  import { EditorState, Compartment } from '@codemirror/state';
+  import { sql } from '@codemirror/lang-sql';
+  import { oneDark } from '@codemirror/theme-one-dark';
+  import { autocompletion, completionKeymap } from '@codemirror/autocomplete';
   import {
     queryTabs,
     activeTabId,
@@ -9,11 +15,116 @@
     updateTabQuery,
     renameTab,
   } from './tabStore';
+  import { customTheme, createDuckDBCompletions, buildSchema } from './editorConfig';
 
   // Only props needed from parent
   export let loading: boolean;
   export let jsonData: any;
   export let onExecuteQuery: () => void;
+  export let loadedTables: string[] = [];
+  export let tableSchemas: Record<string, any[]> = {};
+
+  let editorContainer: HTMLDivElement;
+  let editorView: EditorView | null = null;
+  let readOnlyCompartment = new Compartment();
+  let sqlCompartment = new Compartment();
+  let completionCompartment = new Compartment();
+
+  onMount(() => {
+    if (!editorContainer) return;
+
+    const startState = EditorState.create({
+      doc: $sqlQuery,
+      extensions: [
+        lineNumbers(),
+        sqlCompartment.of(sql({
+          schema: buildSchema(loadedTables, tableSchemas),
+          upperCaseKeywords: true,
+        })),
+        completionCompartment.of(autocompletion({
+          activateOnTyping: true,
+          override: [createDuckDBCompletions(loadedTables, tableSchemas)],
+        })),
+        oneDark,
+        customTheme,
+        EditorView.lineWrapping,
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            const newValue = update.state.doc.toString();
+            updateTabQuery(newValue);
+          }
+        }),
+        readOnlyCompartment.of(EditorState.readOnly.of(!jsonData)),
+        keymap.of([
+          ...completionKeymap,
+          {
+            key: "Ctrl-Enter",
+            run: () => {
+              if (!loading && jsonData) {
+                onExecuteQuery();
+              }
+              return true;
+            },
+          },
+          {
+            key: "Cmd-Enter", // For Mac users
+            run: () => {
+              if (!loading && jsonData) {
+                onExecuteQuery();
+              }
+              return true;
+            },
+          },
+        ]),
+      ],
+    });
+
+    editorView = new EditorView({
+      state: startState,
+      parent: editorContainer,
+    });
+  });
+
+  // Update editor when query changes externally (e.g., tab switch)
+  $: if (editorView && editorView.state.doc.toString() !== $sqlQuery) {
+    editorView.dispatch({
+      changes: {
+        from: 0,
+        to: editorView.state.doc.length,
+        insert: $sqlQuery,
+      },
+    });
+  }
+
+  // Update read-only state when jsonData changes
+  $: if (editorView) {
+    editorView.dispatch({
+      effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(!jsonData)),
+    });
+  }
+
+  // Update SQL schema and completions when tables/schemas change
+  $: if (editorView && (loadedTables || tableSchemas)) {
+    const newSchema = buildSchema(loadedTables, tableSchemas);
+    const newCompletions = createDuckDBCompletions(loadedTables, tableSchemas);
+    
+    editorView.dispatch({
+      effects: [
+        sqlCompartment.reconfigure(sql({
+          schema: newSchema,
+          upperCaseKeywords: true,
+        })),
+        completionCompartment.reconfigure(autocompletion({
+          activateOnTyping: true,
+          override: [newCompletions],
+        })),
+      ],
+    });
+  }
+
+  onDestroy(() => {
+    editorView?.destroy();
+  });
 </script>
 
 <div
@@ -103,14 +214,10 @@
     </div>
   </div>
   
-  <!-- Query Editor Textarea -->
-  <textarea
-    value={$sqlQuery}
-    on:input={(e) => updateTabQuery((e.target as HTMLTextAreaElement).value)}
-    rows="8"
-    class="w-full px-4 py-3 bg-transparent text-gray-100 text-sm font-mono focus:outline-none resize-none"
-    style="background-color: #1e1e1e;"
-    placeholder="-- Write your SQL query here&#10;SELECT * FROM json_data"
-    disabled={!jsonData}
-  ></textarea>
+  <!-- Query Editor with CodeMirror -->
+  <div
+    bind:this={editorContainer}
+    class="w-full"
+    style="height: 200px; background-color: #1e1e1e; overflow: auto;"
+  ></div>
 </div>
