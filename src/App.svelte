@@ -260,6 +260,8 @@
       <QueryEditor
         loading={isLoading}
         {jsonData}
+        {loadedTables}
+        {tableSchemas}
         onExecuteQuery={executeQuery}
       />
 
